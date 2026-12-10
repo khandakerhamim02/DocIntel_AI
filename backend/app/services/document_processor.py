@@ -77,13 +77,13 @@ def process_spreadsheet(file_path: str, ext: str) -> dict:
             raw = "=== Sheet: CSV ===\n" + df.to_string(index=False)
             pages = 1
         else:
-            xl = pd.ExcelFile(file_path)
-            sheets = []
-            for name in xl.sheet_names:
-                df = xl.parse(name)
-                sheets.append(f"=== Sheet: {name} ===\n" + df.to_string(index=False))
-            raw = "\n\n".join(sheets)
-            pages = len(xl.sheet_names)
+            with pd.ExcelFile(file_path) as xl:
+                sheets = []
+                for name in xl.sheet_names:
+                    df = xl.parse(name)
+                    sheets.append(f"=== Sheet: {name} ===\n" + df.to_string(index=False))
+                raw = "\n\n".join(sheets)
+                pages = len(xl.sheet_names)
     except Exception as e:
         raise ValueError(f"Corrupted or unreadable spreadsheet: {e}")
 
