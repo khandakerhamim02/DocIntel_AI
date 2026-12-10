@@ -10,6 +10,7 @@ class LineItem(BaseModel):
     amount: Optional[float] = None
 
 class InvoiceExtractionSchema(BaseModel):
+    document_type: Optional[str] = "INVOICE"
     invoice_number: Optional[str] = Field(None, description="Unique invoice ID or number. Null if missing.")
     invoice_date: Optional[str] = Field(None, description="Invoice date in YYYY-MM-DD format if possible. Null if missing.")
     supplier_name: Optional[str] = Field(None, description="Vendor or supplier company name. Null if missing.")

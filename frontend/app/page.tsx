@@ -19,6 +19,7 @@ interface LineItem {
 }
 
 interface ExtractedData {
+  document_type?: string | null;
   invoice_number?: string | null;
   invoice_date?: string | null;
   supplier_name?: string | null;
@@ -551,7 +552,7 @@ export default function Dashboard() {
                   </div>
                   <div className="mt-1.5 flex items-center justify-between text-xs text-slate-500">
                     <span>
-                      {doc.file_type.toUpperCase()} • {doc.page_count} pg •{" "}
+                      <span className="font-semibold text-indigo-600">{doc.extracted_data?.document_type || "INVOICE"}</span> • {doc.file_type.toUpperCase()} • {doc.page_count} pg •{" "}
                       {doc.extracted_data?.invoice_number || "No Inv#"}
                     </span>
                     <span className="font-medium text-slate-700">
