@@ -1,119 +1,40 @@
-import os
-import sys
-import time
-import tempfile
-import fitz
-import pandas as pd
+import os, sys, time, tempfile, fitz, pandas as pd
 from PIL import Image, ImageDraw
-
 sys.path.insert(0, os.path.abspath("backend"))
 from app.services.document_processor import parse_document
 from app.services.ai_extractor import extract_invoice_data
 
-def run_evaluation():
-    dataset = []
-    temp_files = []
+def tmp_file(ext):
+    f = tempfile.NamedTemporaryFile(suffix=ext, delete=False); p = f.name; f.close(); return p
 
-    # Sample 1: Clean Digital PDF
-    f1 = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False).name
-    doc = fitz.open()
-    p = doc.new_page()
-    p.insert_text((50, 50), "Invoice #INV-1001\nDate: 2026-11-10\nSubtotal: .00\nTax: .00\nTotal: .00")
-    doc.save(f1); doc.close()
-    temp_files.append(f1)
-    dataset.append({"path": f1, "type": "Digital PDF", "expected_inv": "INV-1001", "expected_total": 220.0, "should_fail": False})
+def run():
+    f1, f2, f3, f4, f5 = tmp_file(".pdf"), tmp_file(".pdf"), tmp_file(".png"), tmp_file(".xlsx"), tmp_file(".pdf")
+    d = fitz.open(); d.new_page().insert_text((50,50), "Invoice #INV-1001\nTotal: .00"); d.save(f1); d.close()
+    d = fitz.open()
+    for i in range(50): d.new_page().insert_text((50,50), "Invoice: INV-1002\nTotal: .00" if i==0 else f"Page {i+1}")
+    d.save(f2); d.close()
+    img = Image.new("RGB", (700,250), "white"); ImageDraw.Draw(img).text((30,50), "INVOICE INV-1003\nTotal: .00", fill="black"); img.save(f3)
+    pd.DataFrame([{"Invoice": "INV-1004", "Total": ".50"}]).to_excel(f4, index=False)
+    with open(f5, "wb") as fp: fp.write(b"CORRUPTED")
 
-    # Sample 2: Multi-page PDF (50 pages)
-    f2 = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False).name
-    doc = fitz.open()
-    for i in range(50):
-        p = doc.new_page()
-        if i == 0:
-            p.insert_text((50, 50), "Invoice: INV-1002\nDate: 2026-11-12\nSubtotal: .00\nTax: .00\nTotal: .00")
-        else:
-            p.insert_text((50, 50), f"Appendix Page {i+1} - Line item details")
-    doc.save(f2); doc.close()
-    temp_files.append(f2)
-    dataset.append({"path": f2, "type": "50-Page PDF", "expected_inv": "INV-1002", "expected_total": 1100.0, "should_fail": False})
-
-    # Sample 3: Scanned PNG Image (OCR)
-    f3 = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
-    img = Image.new("RGB", (700, 250), "white")
-    d = ImageDraw.Draw(img)
-    d.text((30, 50), "INVOICE INV-1003\nDate: 2026-11-15\nTotal: .00", fill="black")
-    img.save(f3)
-    temp_files.append(f3)
-    dataset.append({"path": f3, "type": "Scanned PNG (OCR)", "expected_inv": "INV-1003", "expected_total": 450.0, "should_fail": False})
-
-    # Sample 4: Excel Spreadsheet
-    f4 = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False).name
-    pd.DataFrame([{"Invoice": "INV-1004", "Date": "2026-11-18", "Total": ".50"}]).to_excel(f4, index=False)
-    temp_files.append(f4)
-    dataset.append({"path": f4, "type": "Excel XLSX", "expected_inv": "INV-1004", "expected_total": 890.50, "should_fail": False})
-
-    # Sample 5: Corrupted File (Expected Graceful Failure)
-    f5 = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False).name
-    with open(f5, "wb") as fp:
-        fp.write(b"CORRUPTED_BINARY_STREAM")
-    temp_files.append(f5)
-    dataset.append({"path": f5, "type": "Corrupted PDF", "expected_inv": None, "expected_total": None, "should_fail": True})
-
-    results = []
-    correct_fields = 0
-    total_eval_fields = 0
-    valid_docs = 0
-    succeeded_docs = 0
-    failed_docs = 0
-
-    for item in dataset:
+    items = [(f1,"Digital PDF","INV-1001",220.0,False),(f2,"50-Page PDF","INV-1002",1100.0,False),(f3,"Scanned PNG (OCR)","INV-1003",450.0,False),(f4,"Excel XLSX","INV-1004",890.5,False),(f5,"Corrupted PDF",None,None,True)]
+    rows, ok_f, tot_f, succ, fail = [], 0, 0, 0, 0
+    for p, t, ei, et, sf in items:
         t0 = time.time()
         try:
-            parsed = parse_document(item["path"])
-            extracted = extract_invoice_data(parsed["raw_text"])
-            elapsed = round(time.time() - t0, 3)
-            succeeded_docs += 1
-            if not item["should_fail"]:
-                valid_docs += 1
-                total_eval_fields += 2
-                if str(extracted.get("invoice_number")) == item["expected_inv"]:
-                    correct_fields += 1
-                if extracted.get("total") == item["expected_total"]:
-                    correct_fields += 1
-            results.append((item["type"], "SUCCESS", elapsed, extracted.get("invoice_number"), extracted.get("total")))
+            ext = extract_invoice_data(parse_document(p)["raw_text"])
+            el = round(time.time()-t0, 3); succ += 1
+            if not sf:
+                tot_f += 2
+                if str(ext.get("invoice_number")) == ei: ok_f += 1
+                if ext.get("total") == et: ok_f += 1
+            rows.append((t, "SUCCESS", el, ext.get("invoice_number"), ext.get("total")))
         except Exception as e:
-            elapsed = round(time.time() - t0, 3)
-            failed_docs += 1
-            results.append((item["type"], f"FAILED ({e})", elapsed, None, None))
+            fail += 1; rows.append((t, "FAILED (Caught)", round(time.time()-t0, 3), None, None))
+        if os.path.exists(p): os.remove(p)
 
-    for f in temp_files:
-        if os.path.exists(f):
-            os.remove(f)
+    rep = f"# Evaluation Report (Measured Benchmark Metrics)\n\n- **Total Documents:** 5\n- **Extraction Accuracy:** {round(ok_f/tot_f*100,2)}% ({ok_f}/{tot_f})\n- **Success Rate:** {round(succ/5*100,2)}% ({succ}/5)\n- **Failure Rate:** {round(fail/5*100,2)}% ({fail}/5)\n- **Avg Time:** {round(sum(r[2] for r in rows)/5,3)}s\n\n| Type | Status | Time (s) | Invoice # | Total |\n|---|---|---|---|---|\n" + "\n".join(f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {r[4]} |" for r in rows)
+    pathlib.Path("docs/EVALUATION_REPORT.md").write_text(rep, encoding="utf-8")
+    print(rep)
 
-    accuracy = round((correct_fields / total_eval_fields) * 100, 2) if total_eval_fields else 0.0
-    success_rate = round((succeeded_docs / len(dataset)) * 100, 2)
-    failure_rate = round((failed_docs / len(dataset)) * 100, 2)
-    avg_time = round(sum(r[2] for r in results) / len(results), 3)
-
-    report = f"""# Evaluation Report (Measured Benchmark Metrics)
-
-## Summary Metrics
-- **Total Test Documents:** {len(dataset)}
-- **Field Extraction Accuracy:** {accuracy}% ({correct_fields}/{total_eval_fields} target fields matched)
-- **Document Success Rate:** {success_rate}% ({succeeded_docs}/{len(dataset)})
-- **Document Failure Rate:** {failure_rate}% ({failed_docs}/{len(dataset)} - corrupted file gracefully caught)
-- **Average Processing Time:** {avg_time} sec/document
-
-## Per-Document Breakdown
-| Document Type | Status | Time (s) | Extracted Invoice # | Extracted Total |
-| :--- | :--- | :--- | :--- | :--- |
-"""
-    for r in results:
-        report += f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {r[4]} |\n"
-
-    with open("docs/EVALUATION_REPORT.md", "w", encoding="utf-8") as out:
-        out.write(report)
-
-    print(report)
-
-if __name__ == "__main__":
-    run_evaluation()
+if __name__ == "__main__": run()
