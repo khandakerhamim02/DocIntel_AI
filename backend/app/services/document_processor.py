@@ -1,18 +1,29 @@
 import os
 import fitz
 import pandas as pd
-import pytesseract
 from PIL import Image
 
+try:
+    import pytesseract
+except ImportError:
+    pytesseract = None
+
 def _ocr_image(img: Image.Image) -> str:
-    try:
-        # Try Bengali + English first, fallback to English if 'ben' tessdata is not installed
-        return pytesseract.image_to_string(img, lang="ben+eng")
-    except Exception:
+    if pytesseract is not None:
         try:
-            return pytesseract.image_to_string(img, lang="eng")
+            return pytesseract.image_to_string(img, lang="ben+eng")
         except Exception:
-            return ""
+            try:
+                return pytesseract.image_to_string(img, lang="eng")
+            except Exception:
+                pass
+    try:
+        import easyocr
+        import numpy as np
+        reader = easyocr.Reader(["bn", "en"], gpu=False, verbose=False)
+        return "\n".join(reader.readtext(np.array(img), detail=0))
+    except Exception:
+        return ""
 
 def process_pdf(file_path: str) -> dict:
     try:
