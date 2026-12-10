@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 
 const API_BASE = "http://127.0.0.1:8000/api";
 
@@ -77,8 +77,9 @@ export default function Dashboard() {
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // RAG Chat states
+  // Panels
   const [chatOpen, setChatOpen] = useState(false);
+  const [analyticsOpen, setAnalyticsOpen] = useState(true);
   const [chatInput, setChatInput] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
   const [chatAnswer, setChatAnswer] = useState<string | null>(null);
@@ -107,6 +108,32 @@ export default function Dashboard() {
     const interval = setInterval(fetchDocsAndStats, 3000);
     return () => clearInterval(interval);
   }, [fetchDocsAndStats]);
+
+  // Financial Analytics Calculations
+  const analytics = useMemo(() => {
+    const supplierMap: Record<string, number> = {};
+    let grandTotal = 0;
+    let fraudAlerts = 0;
+
+    docs.forEach((d) => {
+      const tot = d.extracted_data?.total;
+      const sup = d.extracted_data?.supplier_name || "Unknown / Unassigned Supplier";
+      if (typeof tot === "number" && !isNaN(tot)) {
+        grandTotal += tot;
+        supplierMap[sup] = (supplierMap[sup] || 0) + tot;
+      }
+      if (d.validation_errors?.some((e) => e.code.includes("DUPLICATE") || e.code.includes("ANOMALY") || e.code.includes("MISMATCH"))) {
+        fraudAlerts += 1;
+      }
+    });
+
+    const suppliers = Object.entries(supplierMap)
+      .map(([name, amount]) => ({ name, amount }))
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 5);
+
+    return { grandTotal, suppliers, fraudAlerts };
+  }, [docs]);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
@@ -257,17 +284,23 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 p-6">
       <div className="max-w-7xl mx-auto space-y-6">
-        {/* Header with Upload, AI Chat Toggle & Excel Export */}
+        {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between bg-white p-6 rounded-xl shadow-sm border border-slate-200 gap-4">
           <div>
             <h1 className="text-2xl font-bold text-slate-900">
               AI Document Intelligence System
             </h1>
             <p className="text-sm text-slate-500">
-              Visual Preview, Line-Item Editor, RAG Q&amp;A Assistant &amp; Cross-Verification
+              Visual Preview, Line-Item Editor, Fraud Guard, RAG Q&amp;A &amp; Analytics
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              onClick={() => setAnalyticsOpen(!analyticsOpen)}
+              className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium px-3.5 py-2.5 rounded-lg text-sm transition"
+            >
+              {analyticsOpen ? "Hide Analytics" : "Show Analytics"}
+            </button>
             <button
               onClick={() => setChatOpen(!chatOpen)}
               className="bg-slate-900 hover:bg-slate-800 text-white font-medium px-4 py-2.5 rounded-lg text-sm shadow-sm transition"
@@ -315,7 +348,7 @@ export default function Dashboard() {
                   onClick={() => handleAskAI("Which documents have validation errors?")}
                   className="bg-slate-800 hover:bg-slate-700 px-3 py-1 rounded-full border border-slate-700"
                 >
-                  Show validation errors
+                  Show validation &amp; fraud alerts
                 </button>
               </div>
             </div>
@@ -365,7 +398,7 @@ export default function Dashboard() {
 
         {/* Metrics Bar */}
         {stats && (
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
             <div className="bg-white p-4 rounded-xl border border-slate-200">
               <div className="text-xs text-slate-500 uppercase">Total Docs</div>
               <div className="text-2xl font-bold">{stats.total_documents}</div>
@@ -379,12 +412,81 @@ export default function Dashboard() {
               <div className="text-2xl font-bold text-amber-700">{stats.needs_review}</div>
             </div>
             <div className="bg-white p-4 rounded-xl border border-slate-200">
-              <div className="text-xs text-rose-600 uppercase">Failed</div>
-              <div className="text-2xl font-bold text-rose-700">{stats.failed}</div>
+              <div className="text-xs text-rose-600 uppercase">Fraud / Mismatch</div>
+              <div className="text-2xl font-bold text-rose-700">{analytics.fraudAlerts}</div>
+            </div>
+            <div className="bg-white p-4 rounded-xl border border-slate-200">
+              <div className="text-xs text-indigo-600 uppercase">Total Value</div>
+              <div className="text-2xl font-bold text-indigo-700">${analytics.grandTotal.toFixed(2)}</div>
             </div>
             <div className="bg-white p-4 rounded-xl border border-slate-200">
               <div className="text-xs text-slate-500 uppercase">Avg Speed</div>
               <div className="text-2xl font-bold">{stats.avg_processing_time_sec}s</div>
+            </div>
+          </div>
+        )}
+
+        {/* Financial Analytics & Spend Breakdown */}
+        {analyticsOpen && docs.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-800 uppercase">Top Suppliers by Spend</h3>
+                <span className="text-xs text-slate-500">Total: ${analytics.grandTotal.toFixed(2)}</span>
+              </div>
+              {analytics.suppliers.length === 0 ? (
+                <p className="text-xs text-slate-400">No monetary totals extracted yet.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {analytics.suppliers.map((s) => {
+                    const pct = analytics.grandTotal > 0 ? Math.round((s.amount / analytics.grandTotal) * 100) : 0;
+                    return (
+                      <div key={s.name} className="space-y-1">
+                        <div className="flex justify-between text-xs font-medium">
+                          <span className="truncate max-w-[240px]">{s.name}</span>
+                          <span>${s.amount.toFixed(2)} ({pct}%)</span>
+                        </div>
+                        <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                          <div className="bg-indigo-600 h-full rounded-full" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-800 uppercase">Audit &amp; Pipeline Health</h3>
+                <span className="text-xs text-emerald-600 font-semibold">{stats?.success_rate_pct ?? 100}% Success</span>
+              </div>
+              <div className="space-y-2.5 text-xs">
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-emerald-700 font-medium">Verified &amp; Clean</span>
+                    <span>{stats?.completed ?? 0} docs</span>
+                  </div>
+                  <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                    <div
+                      className="bg-emerald-500 h-full"
+                      style={{ width: `${stats?.total_documents ? ((stats.completed / stats.total_documents) * 100) : 0}%` }}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-amber-700 font-medium">Flagged for Review (Math / Duplicate / Anomaly)</span>
+                    <span>{stats?.needs_review ?? 0} docs</span>
+                  </div>
+                  <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                    <div
+                      className="bg-amber-500 h-full"
+                      style={{ width: `${stats?.total_documents ? ((stats.needs_review / stats.total_documents) * 100) : 0}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -460,7 +562,7 @@ export default function Dashboard() {
                   </div>
                   {doc.validation_errors?.length > 0 && (
                     <div className="mt-2 text-xs text-amber-700 bg-amber-50 px-2 py-1 rounded">
-                      ⚠ {doc.validation_errors.length} validation flag(s)
+                      ⚠ {doc.validation_errors.length} validation/fraud flag(s)
                     </div>
                   )}
                 </div>
@@ -516,7 +618,7 @@ export default function Dashboard() {
                 {selectedDoc.validation_errors?.length > 0 && (
                   <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-1">
                     <div className="text-xs font-bold text-amber-900 uppercase">
-                      Validation Flags (Manual Review Required)
+                      Validation &amp; Fraud Guard Alerts
                     </div>
                     {selectedDoc.validation_errors.map((err, i) => (
                       <div key={i} className="text-xs text-amber-800">
