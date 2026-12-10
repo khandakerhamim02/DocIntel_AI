@@ -1,4 +1,4 @@
-import os, sys, tempfile, fitz, pandas as pd
+import os, sys, uuid, tempfile, fitz, pandas as pd
 from PIL import Image, ImageDraw
 from fastapi.testclient import TestClient
 sys.path.insert(0, os.path.abspath("backend"))
@@ -59,14 +59,15 @@ def test_validation_math():
     db.close()
 
 def test_api_flow():
+    inv_id = f"INV-API-{uuid.uuid4().hex[:6].upper()}"
     p = tmp_file(".pdf")
     try:
-        doc = fitz.open(); doc.new_page().insert_text((72, 72), "Invoice: INV-API-100\nDate: 2026-12-01\nSubtotal: .00\nTax: .00\nTotal: .00")
+        doc = fitz.open(); doc.new_page().insert_text((72, 72), "Invoice: {inv_id}\nDate: 2026-12-01\nSubtotal: .00\nTax: .00\nTotal: .00")
         doc.save(p); doc.close()
         with open(p, "rb") as f: r = client.post("/api/documents/upload", files=[("files", ("t.pdf", f, "application/pdf"))])
         assert r.status_code == 200
         did = r.json()[0]["id"]
-        pr = client.patch(f"/api/documents/{did}/correct", json={"extracted_data": {"invoice_number": "INV-API-100", "invoice_date": "2026-12-01", "supplier_name": "S", "customer_name": "C", "subtotal": 100.0, "tax": 15.0, "total": 115.0, "currency": "USD", "line_items": [], "uncertain_fields": []}, "resolved": True})
+        pr = client.patch(f"/api/documents/{did}/correct", json={"extracted_data": {"invoice_number": inv_id, "invoice_date": "2026-12-01", "supplier_name": "S", "customer_name": "C", "subtotal": 100.0, "tax": 15.0, "total": 115.0, "currency": "USD", "line_items": [], "uncertain_fields": []}, "resolved": True})
         assert pr.json()["status"] == "COMPLETED"
     finally:
         if os.path.exists(p): os.remove(p)
