@@ -3,6 +3,10 @@ import shutil
 import uuid
 from typing import List, Optional
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, BackgroundTasks, Query
+from fastapi.responses import FileResponse, StreamingResponse
+import io
+from pydantic import BaseModel
+from app.services.rag_service import answer_document_query, export_documents_to_excel
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.config import settings
@@ -65,6 +69,20 @@ def list_and_search_documents(
     db: Session = Depends(get_db)
 ):
     return search_documents(db, query=q, status=status, file_type=file_type, needs_review=needs_review, mode=mode)
+
+
+@router.get("/documents/{doc_id}/file")
+def get_document_file(doc_id: str, db: Session = Depends(get_db)):
+    doc = db.query(Document).filter(Document.id == doc_id).first()
+    if not doc or not os.path.exists(doc.file_path):
+        raise HTTPException(status_code=404, detail="Document file not found on disk")
+    media_map = {
+        "pdf": "application/pdf",
+        "image": "image/png",
+        "csv": "text/csv",
+        "excel": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    }
+    return FileResponse(doc.file_path, media_type=media_map.get(doc.file_type, "application/octet-stream"), filename=doc.filename)
 
 @router.get("/documents/{doc_id}")
 def get_document_detail(doc_id: str, db: Session = Depends(get_db)):
@@ -136,3 +154,21 @@ def get_system_stats(db: Session = Depends(get_db)):
         "failure_rate_pct": round((failed / total) * 100, 2) if total else 0.0,
         "avg_processing_time_sec": avg_time
     }
+
+class ChatRequest(BaseModel):
+    query: str
+
+@router.post("/chat")
+def chat_with_documents(req: ChatRequest, db: Session = Depends(get_db)):
+    if not req.query.strip():
+        raise HTTPException(status_code=400, detail="Query cannot be empty")
+    return answer_document_query(req.query.strip(), db)
+
+@router.get("/documents/export/excel")
+def download_excel_report(db: Session = Depends(get_db)):
+    xlsx_bytes = export_documents_to_excel(db)
+    return StreamingResponse(
+        io.BytesIO(xlsx_bytes),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=DocIntel_AI_Report.xlsx"}
+    )
